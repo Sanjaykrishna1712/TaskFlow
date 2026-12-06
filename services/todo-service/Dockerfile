@@ -12,7 +12,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY --from=dependencies /install /usr/local
-RUN adduser -D -H appuser
+ARG APK_UPGRADE_REVISION=local
+RUN printf '%s' "$APK_UPGRADE_REVISION" >/dev/null \
+    && apk upgrade --no-cache \
+    && adduser -D -H appuser
 
 COPY --chown=appuser:appuser app ./app
 COPY --chown=appuser:appuser migrations ./migrations

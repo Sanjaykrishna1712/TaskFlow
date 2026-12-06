@@ -227,6 +227,7 @@ jobs:
           file: services/auth-service/Dockerfile
           load: true
           tags: taskflow-auth:ci
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-auth
           cache-to: type=gha,scope=taskflow-auth,mode=max
       - name: Build Todo image
@@ -236,6 +237,7 @@ jobs:
           file: services/todo-service/Dockerfile
           load: true
           tags: taskflow-todo:ci
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-todo
           cache-to: type=gha,scope=taskflow-todo,mode=max
       - name: Build Frontend image
@@ -321,6 +323,7 @@ jobs:
           file: services/auth-service/Dockerfile
           load: true
           tags: taskflow-auth:release
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-auth
           cache-to: type=gha,scope=taskflow-auth,mode=max
       - name: Scan Auth release image
@@ -339,6 +342,7 @@ jobs:
           file: services/todo-service/Dockerfile
           load: true
           tags: taskflow-todo:release
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-todo
           cache-to: type=gha,scope=taskflow-todo,mode=max
       - name: Scan Todo release image
