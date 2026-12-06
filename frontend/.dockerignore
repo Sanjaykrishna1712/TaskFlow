@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.vite/
+vitest.config.ts
+test-setup.ts
+**/*.test.*
+**/__tests__/
+.env
+.env.*
+*.log
+.npm-cache/
+.git/
+.vscode/
+.idea/

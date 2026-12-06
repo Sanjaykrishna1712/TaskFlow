@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: todo-config
+  namespace: taskflow
+  labels:
+    app.kubernetes.io/name: todo
+    app.kubernetes.io/part-of: taskflow
+data:
+  TODO_PORT: "5002"
+  TODO_JWT_PUBLIC_KEY_PATH: /run/keys/taskflow-dev-public.pem
+  JWT_ISSUER: taskflow-auth
+  JWT_AUDIENCE: taskflow-api
