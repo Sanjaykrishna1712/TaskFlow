@@ -256,6 +256,7 @@ jobs:
           file: docker/postgres/Dockerfile
           load: true
           tags: taskflow-postgres:ci
+          build-args: APT_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-postgres
           cache-to: type=gha,scope=taskflow-postgres,mode=max
       - name: Scan Auth image for high and critical vulnerabilities
@@ -379,6 +380,7 @@ jobs:
           file: docker/postgres/Dockerfile
           load: true
           tags: taskflow-postgres:release
+          build-args: APT_UPGRADE_REVISION=${{ github.run_id }}
           cache-from: type=gha,scope=taskflow-postgres
           cache-to: type=gha,scope=taskflow-postgres,mode=max
       - name: Scan PostgreSQL release image
