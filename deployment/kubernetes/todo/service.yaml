@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: todo
+  namespace: taskflow
+  labels:
+    app.kubernetes.io/name: todo
+    app.kubernetes.io/part-of: taskflow
+spec:
+  type: ClusterIP
+  selector:
+    app: todo
+  ports:
+    - name: http
+      port: 5002
+      targetPort: 5002
+      protocol: TCP

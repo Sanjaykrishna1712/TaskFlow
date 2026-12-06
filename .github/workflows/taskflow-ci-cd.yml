@@ -1,0 +1,407 @@
+name: TaskFlow CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Publish scanned images to GHCR (dispatch from main only)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: taskflow-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Check dependency advisories
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+      - name: Build frontend (includes TypeScript project checks)
+        working-directory: frontend
+        run: npm run build
+
+  auth-tests:
+    name: Auth tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: auth_test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-auth-ci
+          POSTGRES_DB: auth_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auth_test -d auth_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AUTH_TEST_DATABASE_URL: postgresql+psycopg://auth_test:${{ github.run_id }}-${{ github.run_attempt }}-auth-ci@127.0.0.1:5432/auth_test_db
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/auth-service/requirements.txt
+      - name: Install pinned dependencies and audit tool
+        working-directory: services/auth-service
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pip-audit==2.9.0
+      - name: Check dependency advisories
+        working-directory: services/auth-service
+        run: python -m pip_audit -r requirements.txt --strict
+      - name: Run PostgreSQL integration tests
+        working-directory: services/auth-service
+        run: python -m pytest -q
+
+  todo-tests:
+    name: Todo tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: todo_test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-todo-ci
+          POSTGRES_DB: todo_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U todo_test -d todo_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TODO_TEST_DATABASE_URL: postgresql+psycopg://todo_test:${{ github.run_id }}-${{ github.run_attempt }}-todo-ci@127.0.0.1:5432/todo_test_db
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/todo-service/requirements.txt
+      - name: Install pinned dependencies and audit tool
+        working-directory: services/todo-service
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pip-audit==2.9.0
+      - name: Check dependency advisories
+        working-directory: services/todo-service
+        run: python -m pip_audit -r requirements.txt --strict
+      - name: Run PostgreSQL integration tests
+        working-directory: services/todo-service
+        run: python -m pytest -q
+
+  repository-security:
+    name: Tracked secret and key checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check tracked paths and contents without printing matches
+        shell: bash
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          paths = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          paths = [Path(path) for path in paths if path]
+          violations = []
+          allowed_env = {".env.example", ".env.docker.example"}
+          private_markers = (
+              b"-----BEGIN " + b"PRIVATE KEY-----",
+              b"-----BEGIN RSA " + b"PRIVATE KEY-----",
+              b"-----BEGIN EC " + b"PRIVATE KEY-----",
+              b"-----BEGIN OPENSSH " + b"PRIVATE KEY-----",
+          )
+          for path in paths:
+              name = path.name
+              if (name == ".env" or (name.startswith(".env.") and name not in allowed_env)):
+                  violations.append(f"tracked environment file: {path.as_posix()}")
+              if name.lower().endswith((".pem", ".key")):
+                  violations.append(f"tracked key-like file: {path.as_posix()}")
+              try:
+                  content = path.read_bytes()
+              except (OSError, IsADirectoryError):
+                  continue
+              if any(marker in content for marker in private_markers):
+                  violations.append(f"private-key material detected in: {path.as_posix()}")
+          if violations:
+              print("Repository security check failed:")
+              for violation in violations:
+                  print(f" - {violation}")
+              sys.exit(1)
+          print(f"Checked {len(paths)} tracked paths; no environment files or private-key material found.")
+          PY
+
+  images:
+    name: Build and scan images
+    needs: [frontend, auth-tests, todo-tests, repository-security]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Validate Dockerfiles
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          dockerfiles = [
+              Path("services/auth-service/Dockerfile"),
+              Path("services/todo-service/Dockerfile"),
+              Path("frontend/Dockerfile"),
+              Path("docker/postgres/Dockerfile"),
+          ]
+          errors = []
+          secret_instruction = re.compile(r"^\s*(?:ARG|ENV)\s+.*(?:PASSWORD|SECRET|TOKEN|PRIVATE_KEY|DATABASE_URL)", re.I)
+          for dockerfile in dockerfiles:
+              source = dockerfile.read_text(encoding="utf-8")
+              for number, line in enumerate(source.splitlines(), 1):
+                  if secret_instruction.search(line):
+                      errors.append(f"{dockerfile}:{number}: secret-like ARG/ENV instruction")
+                  if re.match(r"^\s*FROM\s+\S+:latest\b", line, re.I):
+                      errors.append(f"{dockerfile}:{number}: mutable latest base-image tag")
+                  if re.match(r"^\s*COPY\b.*(?:\.env|\.local-keys|\.pem|\.key)", line, re.I):
+                      errors.append(f"{dockerfile}:{number}: environment or signing-key copy")
+              if dockerfile.parts[0] == "services" and not re.search(r"^\s*USER\s+(?!root\b)\S+", source, re.M):
+                  errors.append(f"{dockerfile}: backend must configure a non-root USER")
+          if errors:
+              print("Dockerfile security policy failed:")
+              print("\n".join(f" - {error}" for error in errors))
+              sys.exit(1)
+          print(f"Dockerfile security policy passed for {len(dockerfiles)} files.")
+          PY
+          docker buildx build --check services/auth-service
+          docker buildx build --check services/todo-service
+          docker buildx build --check frontend
+          docker buildx build --check docker/postgres
+      - name: Build Auth image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: services/auth-service
+          file: services/auth-service/Dockerfile
+          load: true
+          tags: taskflow-auth:ci
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-auth
+          cache-to: type=gha,scope=taskflow-auth,mode=max
+      - name: Build Todo image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: services/todo-service
+          file: services/todo-service/Dockerfile
+          load: true
+          tags: taskflow-todo:ci
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-todo
+          cache-to: type=gha,scope=taskflow-todo,mode=max
+      - name: Build Frontend image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          load: true
+          tags: taskflow-frontend:ci
+          cache-from: type=gha,scope=taskflow-frontend
+          cache-to: type=gha,scope=taskflow-frontend,mode=max
+      - name: Build PostgreSQL image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: docker/postgres
+          file: docker/postgres/Dockerfile
+          load: true
+          tags: taskflow-postgres:ci
+          build-args: APT_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-postgres
+          cache-to: type=gha,scope=taskflow-postgres,mode=max
+      - name: Scan Auth image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-auth:ci
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Scan Todo image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-todo:ci
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Scan Frontend image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-frontend:ci
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Scan PostgreSQL image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-postgres:ci
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  publish:
+    name: Publish verified images to GHCR
+    needs: [frontend, auth-tests, todo-tests, repository-security, images]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_images)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, scan, and push Auth image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: services/auth-service
+          file: services/auth-service/Dockerfile
+          load: true
+          tags: taskflow-auth:release
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-auth
+          cache-to: type=gha,scope=taskflow-auth,mode=max
+      - name: Scan Auth release image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-auth:release
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Build Todo release image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: services/todo-service
+          file: services/todo-service/Dockerfile
+          load: true
+          tags: taskflow-todo:release
+          build-args: APK_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-todo
+          cache-to: type=gha,scope=taskflow-todo,mode=max
+      - name: Scan Todo release image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-todo:release
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Build Frontend release image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          load: true
+          tags: taskflow-frontend:release
+          cache-from: type=gha,scope=taskflow-frontend
+          cache-to: type=gha,scope=taskflow-frontend,mode=max
+      - name: Scan Frontend release image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-frontend:release
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Build PostgreSQL release image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: docker/postgres
+          file: docker/postgres/Dockerfile
+          load: true
+          tags: taskflow-postgres:release
+          build-args: APT_UPGRADE_REVISION=${{ github.run_id }}
+          cache-from: type=gha,scope=taskflow-postgres
+          cache-to: type=gha,scope=taskflow-postgres,mode=max
+      - name: Scan PostgreSQL release image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (safe, signed release)
+        with:
+          image-ref: taskflow-postgres:release
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Push all scanned immutable image tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in taskflow-auth taskflow-todo taskflow-frontend taskflow-postgres; do
+            image="ghcr.io/sanjaykrishna1712/${name}"
+            docker tag "${name}:release" "${image}:${GITHUB_SHA}"
+            docker push "${image}:${GITHUB_SHA}"
+            if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+              docker tag "${name}:release" "${image}:main"
+              docker push "${image}:main"
+            fi
+          done

@@ -1,0 +1,91 @@
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
+.local-keys/
+.local-postgres/
+*.pem
+*.key
+secrets/
+
+# Node / frontend
+node_modules/
+.npm-cache/
+.pip-cache/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.whl
+pip-wheel-metadata/
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+htmlcov/
+
+# IDEs and operating systems
+.idea/
+.vscode/
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs, temporary files, local data
+*.log
+*.tmp
+*.swp
+*.swo
+tmp/
+temp/
+data/
+uploads/
+
+# Docker local overrides and generated state
+docker-compose.override.yml
+
+# Terraform state, plans, and local working directories
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Kubernetes / Helm generated outputs
+helm-charts/*.tgz

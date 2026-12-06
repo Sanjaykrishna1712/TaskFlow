@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-config
+  namespace: taskflow
+  labels:
+    app.kubernetes.io/name: auth
+    app.kubernetes.io/part-of: taskflow
+data:
+  AUTH_PORT: "5001"
+  AUTH_JWT_PRIVATE_KEY_PATH: /run/keys/taskflow-dev-private.pem
+  JWT_ISSUER: taskflow-auth
+  JWT_AUDIENCE: taskflow-api

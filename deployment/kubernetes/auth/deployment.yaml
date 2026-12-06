@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: taskflow
+  labels:
+    app.kubernetes.io/name: auth
+    app.kubernetes.io/part-of: taskflow
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: auth
+  template:
+    metadata:
+      labels:
+        app: auth
+        app.kubernetes.io/name: auth
+        app.kubernetes.io/part-of: taskflow
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: auth
+          image: taskflow-auth:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5001
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: auth-config
+          env:
+            - name: AUTH_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-db-runtime
+                  key: AUTH_APP_DB_PASSWORD
+            - name: AUTH_DATABASE_URL
+              value: postgresql+psycopg://auth_app:$(AUTH_APP_DB_PASSWORD)@db:5432/auth_db
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-signing-key
+              mountPath: /run/keys
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: jwt-signing-key
+          secret:
+            secretName: auth-jwt-signing-key
+            defaultMode: 0440
+            items:
+              - key: taskflow-dev-private.pem
+                path: taskflow-dev-private.pem
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi

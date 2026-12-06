@@ -1,0 +1,77 @@
+services:
+  db:
+    build:
+      context: ./docker/postgres
+    image: taskflow-postgres:dev
+    environment:
+      POSTGRES_USER: taskflow_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      AUTH_APP_PASSWORD: ${AUTH_APP_PASSWORD:?Set AUTH_APP_PASSWORD in .env}
+      AUTH_MIGRATOR_PASSWORD: ${AUTH_MIGRATOR_PASSWORD:?Set AUTH_MIGRATOR_PASSWORD in .env}
+      TODO_APP_PASSWORD: ${TODO_APP_PASSWORD:?Set TODO_APP_PASSWORD in .env}
+      TODO_MIGRATOR_PASSWORD: ${TODO_MIGRATOR_PASSWORD:?Set TODO_MIGRATOR_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${TASKFLOW_DOCKER_POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - taskflow-postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskflow_admin -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  auth:
+    build:
+      context: ./services/auth-service
+    image: taskflow-auth:dev
+    environment:
+      AUTH_DATABASE_URL: postgresql+psycopg://auth_app:${AUTH_APP_PASSWORD:?Set AUTH_APP_PASSWORD in .env}@db:5432/auth_db
+      AUTH_MIGRATION_DATABASE_URL: postgresql+psycopg://auth_migrator:${AUTH_MIGRATOR_PASSWORD:?Set AUTH_MIGRATOR_PASSWORD in .env}@db:5432/auth_db
+      AUTH_JWT_PRIVATE_KEY_PATH: /run/keys/taskflow-dev-private.pem
+      JWT_ISSUER: taskflow-auth
+      JWT_AUDIENCE: taskflow-api
+      AUTH_PORT: "5001"
+    volumes:
+      - ./.local-keys:/run/keys:ro
+    ports:
+      - "127.0.0.1:5003:5001"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  todo:
+    build:
+      context: ./services/todo-service
+    image: taskflow-todo:dev
+    environment:
+      TODO_DATABASE_URL: postgresql+psycopg://todo_app:${TODO_APP_PASSWORD:?Set TODO_APP_PASSWORD in .env}@db:5432/todo_db
+      TODO_MIGRATION_DATABASE_URL: postgresql+psycopg://todo_migrator:${TODO_MIGRATOR_PASSWORD:?Set TODO_MIGRATOR_PASSWORD in .env}@db:5432/todo_db
+      TODO_JWT_PUBLIC_KEY_PATH: /run/keys/taskflow-dev-public.pem
+      JWT_ISSUER: taskflow-auth
+      JWT_AUDIENCE: taskflow-api
+      TODO_PORT: "5002"
+    volumes:
+      - ./.local-keys:/run/keys:ro
+    ports:
+      - "127.0.0.1:5004:5002"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    image: taskflow-frontend:dev
+    environment:
+      AUTH_SERVICE_URL: http://auth:5001
+      TODO_SERVICE_URL: http://todo:5002
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - auth
+      - todo
+
+volumes:
+  taskflow-postgres-data:
